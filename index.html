@@ -531,6 +531,43 @@
       background: #fff;
     }
 
+    /* Checkbox visual ❌ / ✅ para Assinatura por Certificado Digital */
+    .cert-toggle-label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fff;
+      cursor: pointer;
+      user-select: none;
+      font-size: 0.86rem;
+      font-weight: 500;
+      color: var(--text);
+      min-height: 37px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .cert-toggle-label:hover {
+      border-color: #94a3b8;
+    }
+
+    .cert-toggle-label.checked {
+      background: #f0fdf4;
+      border-color: #86efac;
+      color: #166534;
+    }
+
+    .cert-toggle-label input[type="checkbox"] {
+      display: none;
+    }
+
+    .cert-emoji {
+      font-size: 1rem;
+      line-height: 1;
+    }
+
     /* Barra Flutuante Inferior */
     .bottom-bar {
       position: fixed;
@@ -635,7 +672,7 @@
   <!-- Tela de Carregamento -->
   <div id="loader" class="loader-overlay">
     <div class="spinner"></div>
-    <div id="loaderText">A sincronizar dados com o Google Sheets...</div>
+    <div id="loaderText">A sincronizar dados com o servidor...</div>
   </div>
 
   <!-- Cabeçalho Fixo com as 2 Listas Suspensas -->
@@ -644,8 +681,8 @@
       <div class="brand">
         <i class="fa-solid fa-file-word"></i>
         <div>
-          <h1>Gerador de Artefactos (Lei 14.133/2021)</h1>
-          <span>Montagem dinâmica integrada ao Google Sheets</span>
+          <h1>Gerador de Artefatos (Lei 14.133/2021)</h1>
+          <span>Montagem dinâmica em tempo real</span>
         </div>
       </div>
 
@@ -686,6 +723,7 @@
         <button class="btn" onclick="marcarTodos(true)"><i class="fa-regular fa-square-check"></i> Marcar Todos</button>
         <button class="btn" onclick="marcarTodos(false)"><i class="fa-regular fa-square"></i> Desmarcar Todos</button>
         <button class="btn btn-primary" onclick="adicionarTopicoPersonalizado()"><i class="fa-solid fa-plus"></i> Novo Tópico</button>
+        <button class="btn btn-danger-outline" onclick="limparTodosOsDados()"><i class="fa-solid fa-eraser"></i> Limpar Dados</button>
       </div>
     </section>
 
@@ -756,6 +794,9 @@
     const CSV_ORGAOS_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTXr_2j4SjbwSOVR-W5CQWF9tG0FVgoAr35Cgbr1xu9lp5UFg9b7Nyg-bA9fMM9bCkn-B6KdKUbfvjN/pub?gid=0&single=true&output=csv";
     const CSV_TOPICOS_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTXr_2j4SjbwSOVR-W5CQWF9tG0FVgoAr35Cgbr1xu9lp5UFg9b7Nyg-bA9fMM9bCkn-B6KdKUbfvjN/pub?gid=1162435086&single=true&output=csv";
 
+    const STORAGE_KEY = "symdocs_rascunho_v1";
+    const TEXTO_CERTIFICADO = "- Assinatura por Certificado Digital -";
+
     const TITULOS_DOCUMENTO = {
       "DFD do PCA": "DOCUMENTO DE FORMALIZAÇÃO DA DEMANDA – DFD (PCA)",
       "DFD do PLS": "DOCUMENTO DE FORMALIZAÇÃO DA DEMANDA – DFD (PLS)",
@@ -769,19 +810,121 @@
     let listaTopicos = [];
     let activeEditorElement = null;
     let savedSelectionRange = null;
+    let restaurandoEstado = false;
 
     document.addEventListener("DOMContentLoaded", () => {
-      adicionarAssinante();
-      carregarDadosPlanilha();
+      document.getElementById("sigData").addEventListener("input", salvarEstadoLocal);
 
       document.getElementById("selectOrgao").addEventListener("change", () => {
         atualizarBannerOrgao();
+        salvarEstadoLocal();
       });
 
       document.getElementById("selectTipoDoc").addEventListener("change", () => {
         renderizarTopicos();
+        salvarEstadoLocal();
       });
+
+      carregarDadosPlanilha(true);
     });
+
+    // =========================================================================
+    // PERSISTÊNCIA EM LOCALSTORAGE
+    // =========================================================================
+    function lerEstadoLocal() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) {
+        console.warn("Erro ao ler localStorage:", e);
+        return null;
+      }
+    }
+
+    function salvarEstadoLocal() {
+      if (restaurandoEstado) return;
+      try {
+        const topicos = Array.from(document.querySelectorAll(".topic-card")).map(card => ({
+          titulo: card.querySelector(".topic-title-input").value,
+          marcado: card.querySelector(".topic-checkbox").checked,
+          html: card.querySelector(".editor-area").innerHTML
+        }));
+
+        const assinantes = Array.from(document.querySelectorAll(".signer-row")).map(row => ({
+          nome: row.querySelector(".signer-nome").value,
+          cargo: row.querySelector(".signer-cargo").value,
+          certificadoDigital: row.querySelector(".signer-cert-cb").checked
+        }));
+
+        const estado = {
+          orgao: document.getElementById("selectOrgao").value,
+          tipoDoc: document.getElementById("selectTipoDoc").value,
+          sigData: document.getElementById("sigData").value,
+          topicos,
+          assinantes
+        };
+
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(estado));
+      } catch (e) {
+        console.warn("Erro ao salvar no localStorage:", e);
+      }
+    }
+
+    function restaurarEstadoLocal(estado) {
+      if (!estado) return;
+      restaurandoEstado = true;
+      try {
+        if (estado.orgao && listaOrgaos.some(o => o.id_orgao.trim() === estado.orgao)) {
+          document.getElementById("selectOrgao").value = estado.orgao;
+        }
+        atualizarBannerOrgao();
+
+        if (estado.tipoDoc) {
+          const selTipo = document.getElementById("selectTipoDoc");
+          if (Array.from(selTipo.options).some(opt => opt.value === estado.tipoDoc)) {
+            selTipo.value = estado.tipoDoc;
+          }
+        }
+
+        if (Array.isArray(estado.topicos) && estado.topicos.length > 0) {
+          const container = document.getElementById("topicsContainer");
+          container.innerHTML = "";
+          estado.topicos.forEach(t => {
+            const card = criarCardTopico(t.titulo || "", t.html || "<p><br></p>", !!t.marcado);
+            container.appendChild(card);
+          });
+          atualizarNumeracaoEContador();
+        } else {
+          renderizarTopicos();
+        }
+
+        document.getElementById("sigData").value = estado.sigData || "";
+
+        const signersContainer = document.getElementById("signersContainer");
+        signersContainer.innerHTML = "";
+        if (Array.isArray(estado.assinantes) && estado.assinantes.length > 0) {
+          estado.assinantes.forEach(a => adicionarAssinante(a));
+        } else {
+          adicionarAssinante();
+        }
+      } finally {
+        restaurandoEstado = false;
+      }
+    }
+
+    function limparTodosOsDados() {
+      const confirmar = confirm("tem certeza que deseja limpar os dados?");
+      if (!confirmar) return;
+
+      localStorage.removeItem(STORAGE_KEY);
+      document.getElementById("sigData").value = "";
+
+      const signersContainer = document.getElementById("signersContainer");
+      signersContainer.innerHTML = "";
+      adicionarAssinante();
+
+      renderizarTopicos();
+    }
 
     function mostrarLoader(visivel, texto = "A carregar...") {
       const loader = document.getElementById("loader");
@@ -802,8 +945,8 @@
       });
     }
 
-    async function carregarDadosPlanilha() {
-      mostrarLoader(true, "A sincronizar órgãos e tópicos com o Google Sheets...");
+    async function carregarDadosPlanilha(tentarRestaurar = false) {
+      mostrarLoader(true, "A sincronizar órgãos e tópicos com o servidor...");
       try {
         const [orgaosData, topicosData] = await Promise.all([
           fetchCSV(CSV_ORGAOS_URL),
@@ -815,11 +958,34 @@
 
         popularSelectOrgaos();
         popularSelectTiposDoc();
-        atualizarBannerOrgao();
-        renderizarTopicos();
+
+        if (tentarRestaurar) {
+          const estadoSalvo = lerEstadoLocal();
+          if (estadoSalvo) {
+            restaurarEstadoLocal(estadoSalvo);
+          } else {
+            atualizarBannerOrgao();
+            renderizarTopicos();
+            if (document.getElementById("signersContainer").children.length === 0) {
+              adicionarAssinante();
+            }
+          }
+        } else {
+          atualizarBannerOrgao();
+          renderizarTopicos();
+          salvarEstadoLocal();
+        }
       } catch (err) {
         console.error("Erro ao carregar CSV:", err);
         alert("Não foi possível carregar os dados da planilha. Verifique a ligação ou se as abas continuam publicadas na web.");
+        if (tentarRestaurar) {
+          const estadoSalvo = lerEstadoLocal();
+          if (estadoSalvo) {
+            restaurarEstadoLocal(estadoSalvo);
+          } else if (document.getElementById("signersContainer").children.length === 0) {
+            adicionarAssinante();
+          }
+        }
       } finally {
         mostrarLoader(false);
       }
@@ -955,17 +1121,23 @@
       checkbox.addEventListener("change", () => {
         card.classList.toggle("unchecked", !checkbox.checked);
         atualizarNumeracaoEContador();
+        salvarEstadoLocal();
       });
+
+      const titleInput = card.querySelector(".topic-title-input");
+      titleInput.addEventListener("input", salvarEstadoLocal);
 
       const editor = card.querySelector(".editor-area");
       editor.addEventListener("focus", () => {
         activeEditorElement = editor;
       });
+      editor.addEventListener("input", salvarEstadoLocal);
       editor.addEventListener("keyup", (e) => {
         salvarSelecao();
         if (e.key === " " || e.code === "Space") {
           verificarAtalhoNumeracaoManual(editor, card);
         }
+        salvarEstadoLocal();
       });
       editor.addEventListener("mouseup", salvarSelecao);
 
@@ -1073,6 +1245,8 @@
       range.collapse(true);
       sel.removeAllRanges();
       sel.addRange(range);
+
+      salvarEstadoLocal();
     }
 
     function aprofundarSubtopico(btn) {
@@ -1100,6 +1274,8 @@
         range.collapse(true);
         sel.removeAllRanges();
         sel.addRange(range);
+
+        salvarEstadoLocal();
       } else {
         inserirSubtopico(btn, 1);
       }
@@ -1163,6 +1339,7 @@
         card.classList.toggle("unchecked", !estado);
       });
       atualizarNumeracaoEContador();
+      salvarEstadoLocal();
     }
 
     function adicionarTopicoPersonalizado() {
@@ -1172,6 +1349,7 @@
       atualizarNumeracaoEContador();
       card.querySelector(".topic-title-input").focus();
       card.querySelector(".topic-title-input").select();
+      salvarEstadoLocal();
     }
 
     function moverTopico(btn, direcao) {
@@ -1183,39 +1361,71 @@
         container.insertBefore(card.nextElementSibling, card);
       }
       atualizarNumeracaoEContador();
+      salvarEstadoLocal();
     }
 
     function removerTopico(btn) {
       const card = btn.closest(".topic-card");
       card.remove();
       atualizarNumeracaoEContador();
+      salvarEstadoLocal();
     }
 
     // =========================================================================
-    // MÚLTIPLOS ASSINANTES
+    // MÚLTIPLOS ASSINANTES (COM CHECKBOX ❌ / ✅ PARA CERTIFICADO DIGITAL)
     // =========================================================================
-    function adicionarAssinante() {
+    function atualizarVisualCertificado(checkbox) {
+      const label = checkbox.closest(".cert-toggle-label");
+      const emoji = label.querySelector(".cert-emoji");
+      if (checkbox.checked) {
+        label.classList.add("checked");
+        emoji.textContent = "✅";
+      } else {
+        label.classList.remove("checked");
+        emoji.textContent = "❌";
+      }
+    }
+
+    function adicionarAssinante(dados = {}) {
       const container = document.getElementById("signersContainer");
       const row = document.createElement("div");
       row.className = "signer-row";
+
+      const nome = dados.nome || "";
+      const cargo = dados.cargo || "";
+      const certMarcado = !!dados.certificadoDigital;
+
       row.innerHTML = `
         <div class="field-box">
           <label>Nome do Assinante</label>
-          <input type="text" class="signer-nome" placeholder="Nome completo" />
+          <input type="text" class="signer-nome" placeholder="Nome completo" value="${escapeHtmlAttr(nome)}" />
         </div>
         <div class="field-box">
           <label>Cargo / Função / Setor</label>
-          <input type="text" class="signer-cargo" placeholder="Ex.: Gerente / Fiscal / Ordenador de Despesa" />
+          <input type="text" class="signer-cargo" placeholder="Ex.: Gerente / Fiscal / Ordenador de Despesa" value="${escapeHtmlAttr(cargo)}" />
         </div>
         <div class="field-box">
           <label>Observação / Tipo de Assinatura</label>
-          <input type="text" class="signer-obs" placeholder="Ex.: -Assinatura por Certificado Digital-" />
+          <label class="cert-toggle-label ${certMarcado ? "checked" : ""}">
+            <input type="checkbox" class="signer-cert-cb" ${certMarcado ? "checked" : ""} />
+            <span class="cert-emoji">${certMarcado ? "✅" : "❌"}</span>
+            <span>${TEXTO_CERTIFICADO}</span>
+          </label>
         </div>
         <button type="button" class="btn btn-danger-outline" onclick="removerAssinante(this)" title="Remover assinante">
           <i class="fa-solid fa-trash"></i>
         </button>
       `;
+
+      row.querySelector(".signer-nome").addEventListener("input", salvarEstadoLocal);
+      row.querySelector(".signer-cargo").addEventListener("input", salvarEstadoLocal);
+      row.querySelector(".signer-cert-cb").addEventListener("change", (e) => {
+        atualizarVisualCertificado(e.target);
+        salvarEstadoLocal();
+      });
+
       container.appendChild(row);
+      salvarEstadoLocal();
     }
 
     function removerAssinante(btn) {
@@ -1223,8 +1433,14 @@
       if (container.children.length > 1) {
         btn.closest(".signer-row").remove();
       } else {
-        btn.closest(".signer-row").querySelectorAll("input").forEach(inp => inp.value = "");
+        const row = btn.closest(".signer-row");
+        row.querySelector(".signer-nome").value = "";
+        row.querySelector(".signer-cargo").value = "";
+        const cb = row.querySelector(".signer-cert-cb");
+        cb.checked = false;
+        atualizarVisualCertificado(cb);
       }
+      salvarEstadoLocal();
     }
 
     // =========================================================================
@@ -1236,6 +1452,7 @@
       const editor = card.querySelector(".editor-area");
       editor.focus();
       document.execCommand(comando, false, valor);
+      salvarEstadoLocal();
     }
 
     function aplicarCor(inputEl, comando) {
@@ -1243,6 +1460,7 @@
       const editor = card.querySelector(".editor-area");
       editor.focus();
       document.execCommand(comando, false, inputEl.value);
+      salvarEstadoLocal();
     }
 
     function salvarSelecao() {
@@ -1290,6 +1508,7 @@
           sel.addRange(savedSelectionRange);
         }
         document.execCommand("insertHTML", false, html);
+        salvarEstadoLocal();
       }
       fecharModalTabela();
     }
@@ -1336,6 +1555,7 @@
           table.deleteRow(refRow.rowIndex);
         }
       }
+      salvarEstadoLocal();
     }
 
     // =========================================================================
@@ -1587,13 +1807,11 @@
         const tipoDoc = document.getElementById("selectTipoDoc").value;
         const tituloPrincipal = TITULOS_DOCUMENTO[tipoDoc] || tipoDoc.toUpperCase();
 
-        // Carrega imagem do topo e tarja colorida da parte inferior a partir da aba Orgaos
         const [topoBuf, tarjaBuf] = await Promise.all([
           carregarImagemBuffer(org.url_imagem_topo || org.url_logo_esquerda),
           carregarImagemBuffer(org.url_tarja_rodape)
         ]);
 
-        // Cabeçalho superior (imagem no topo da página)
         const headerChildren = [];
         if (topoBuf) {
           headerChildren.push(new Paragraph({
@@ -1608,7 +1826,6 @@
           }));
         }
 
-        // Rodapé inferior (informações institucionais + tarja colorida na base)
         const rodapeTexto = org.endereco_rodape || "";
         const partesRodape = rodapeTexto.split("|").map(p => p.trim());
         const footerParagraphs = [];
@@ -1726,7 +1943,8 @@
         signerRows.forEach(row => {
           const nome = row.querySelector(".signer-nome").value.trim();
           const cargo = row.querySelector(".signer-cargo").value.trim();
-          const obs = row.querySelector(".signer-obs").value.trim();
+          const usaCertificado = row.querySelector(".signer-cert-cb").checked;
+          const obs = usaCertificado ? TEXTO_CERTIFICADO : "";
 
           if (nome || cargo || obs) {
             if (nome) {
