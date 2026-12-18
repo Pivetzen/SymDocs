@@ -488,9 +488,15 @@
       gap: 8px;
     }
 
-    .date-field-box {
-      max-width: 480px;
+    .date-fields-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
       margin-bottom: 16px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      padding: 12px;
+      border-radius: 6px;
     }
 
     .signers-list {
@@ -522,13 +528,21 @@
       margin-bottom: 4px;
     }
 
-    .field-box input {
+    .field-box input,
+    .field-box select {
       padding: 8px 10px;
       border: 1px solid var(--border);
       border-radius: 6px;
       font-family: inherit;
       font-size: 0.88rem;
       background: #fff;
+      color: var(--text);
+    }
+
+    .field-box input:disabled {
+      background: #f1f5f9;
+      color: var(--muted);
+      cursor: not-allowed;
     }
 
     /* Checkbox visual ❌ / ✅ para Assinatura por Certificado Digital */
@@ -681,8 +695,8 @@
       <div class="brand">
         <i class="fa-solid fa-file-word"></i>
         <div>
-          <h1>Gerador de Artefatos (Lei 14.133/2021)</h1>
-          <span>Montagem dinâmica em tempo real</span>
+          <h1>Gerador de Artefactos (Lei 14.133/2021)</h1>
+          <span>Montagem dinâmica integrada em tempo real</span>
         </div>
       </div>
 
@@ -739,13 +753,32 @@
         </button>
       </div>
 
-      <div class="field-box date-field-box">
-        <label for="sigData">Local e Data / Assinatura Digital</label>
-        <input
-          type="text"
-          id="sigData"
-          placeholder="Ex.: Fortaleza/CE, 23 de novembro de 2026. ou Fortaleza/CE, na data da assinatura digital."
-        />
+      <div class="date-fields-grid">
+        <div class="field-box">
+          <label for="sigLocal">Local</label>
+          <input
+            type="text"
+            id="sigLocal"
+            placeholder="Ex.: Fortaleza/CE"
+          />
+        </div>
+
+        <div class="field-box">
+          <label for="sigModoData">Formato da Data / Assinatura Digital</label>
+          <select id="sigModoData">
+            <option value="data" selected>Data por extenso</option>
+            <option value="assinatura_digital">na data da assinatura digital</option>
+          </select>
+        </div>
+
+        <div class="field-box">
+          <label for="sigData">Data (dia, mês por extenso e ano)</label>
+          <input
+            type="text"
+            id="sigData"
+            placeholder="Ex.: 18 de dezembro de 2026"
+          />
+        </div>
       </div>
 
       <div id="signersContainer" class="signers-list"></div>
@@ -794,8 +827,9 @@
     const CSV_ORGAOS_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTXr_2j4SjbwSOVR-W5CQWF9tG0FVgoAr35Cgbr1xu9lp5UFg9b7Nyg-bA9fMM9bCkn-B6KdKUbfvjN/pub?gid=0&single=true&output=csv";
     const CSV_TOPICOS_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTXr_2j4SjbwSOVR-W5CQWF9tG0FVgoAr35Cgbr1xu9lp5UFg9b7Nyg-bA9fMM9bCkn-B6KdKUbfvjN/pub?gid=1162435086&single=true&output=csv";
 
-    const STORAGE_KEY = "symdocs_rascunho_v1";
+    const STORAGE_KEY = "symdocs_rascunho_v2";
     const TEXTO_CERTIFICADO = "- Assinatura por Certificado Digital -";
+    const TEXTO_DATA_ASSINATURA_DIGITAL = "na data da assinatura digital";
 
     const TITULOS_DOCUMENTO = {
       "DFD do PCA": "DOCUMENTO DE FORMALIZAÇÃO DA DEMANDA – DFD (PCA)",
@@ -813,7 +847,12 @@
     let restaurandoEstado = false;
 
     document.addEventListener("DOMContentLoaded", () => {
+      document.getElementById("sigLocal").addEventListener("input", salvarEstadoLocal);
       document.getElementById("sigData").addEventListener("input", salvarEstadoLocal);
+      document.getElementById("sigModoData").addEventListener("change", () => {
+        atualizarEstadoCampoData();
+        salvarEstadoLocal();
+      });
 
       document.getElementById("selectOrgao").addEventListener("change", () => {
         atualizarBannerOrgao();
@@ -825,15 +864,49 @@
         salvarEstadoLocal();
       });
 
+      atualizarEstadoCampoData();
       carregarDadosPlanilha(true);
     });
+
+    function atualizarEstadoCampoData() {
+      const modo = document.getElementById("sigModoData").value;
+      const inputData = document.getElementById("sigData");
+      const usarAssinaturaDigital = modo === "assinatura_digital";
+      inputData.disabled = usarAssinaturaDigital;
+      if (usarAssinaturaDigital) {
+        inputData.placeholder = "Será usado: na data da assinatura digital";
+      } else {
+        inputData.placeholder = "Ex.: 18 de dezembro de 2026";
+      }
+    }
+
+    function montarTextoLocalData() {
+      const local = document.getElementById("sigLocal").value.trim();
+      const modo = document.getElementById("sigModoData").value;
+      const data = document.getElementById("sigData").value.trim();
+
+      const parteTemporal = modo === "assinatura_digital"
+        ? TEXTO_DATA_ASSINATURA_DIGITAL
+        : data;
+
+      if (local && parteTemporal) {
+        return `${local}, ${parteTemporal}.`;
+      }
+      if (local) {
+        return `${local}.`;
+      }
+      if (parteTemporal) {
+        return `${parteTemporal}.`;
+      }
+      return "";
+    }
 
     // =========================================================================
     // PERSISTÊNCIA EM LOCALSTORAGE
     // =========================================================================
     function lerEstadoLocal() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("symdocs_rascunho_v1");
         return raw ? JSON.parse(raw) : null;
       } catch (e) {
         console.warn("Erro ao ler localStorage:", e);
@@ -859,6 +932,8 @@
         const estado = {
           orgao: document.getElementById("selectOrgao").value,
           tipoDoc: document.getElementById("selectTipoDoc").value,
+          sigLocal: document.getElementById("sigLocal").value,
+          sigModoData: document.getElementById("sigModoData").value,
           sigData: document.getElementById("sigData").value,
           topicos,
           assinantes
@@ -898,7 +973,10 @@
           renderizarTopicos();
         }
 
+        document.getElementById("sigLocal").value = estado.sigLocal || "";
+        document.getElementById("sigModoData").value = estado.sigModoData === "assinatura_digital" ? "assinatura_digital" : "data";
         document.getElementById("sigData").value = estado.sigData || "";
+        atualizarEstadoCampoData();
 
         const signersContainer = document.getElementById("signersContainer");
         signersContainer.innerHTML = "";
@@ -917,7 +995,12 @@
       if (!confirmar) return;
 
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem("symdocs_rascunho_v1");
+
+      document.getElementById("sigLocal").value = "";
+      document.getElementById("sigModoData").value = "data";
       document.getElementById("sigData").value = "";
+      atualizarEstadoCampoData();
 
       const signersContainer = document.getElementById("signersContainer");
       signersContainer.innerHTML = "";
@@ -1930,12 +2013,12 @@
           docChildren.push(new Paragraph({ spacing: { after: 120 }, children: [] }));
         });
 
-        // Data livre e Múltiplos Assinantes
-        const sigData = document.getElementById("sigData").value.trim();
-        if (sigData) {
+        // Local e Data / Assinatura Digital + Múltiplos Assinantes
+        const sigDataTexto = montarTextoLocalData();
+        if (sigDataTexto) {
           docChildren.push(new Paragraph({
             spacing: { before: 140, after: 320 },
-            children: [new TextRun({ text: sigData, font: "Calibri", size: 22 })]
+            children: [new TextRun({ text: sigDataTexto, font: "Calibri", size: 22 })]
           }));
         }
 
