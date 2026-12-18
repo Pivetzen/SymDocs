@@ -1346,25 +1346,25 @@
       colorStr = colorStr.trim();
       if (colorStr.startsWith("#")) {
         const hex = colorStr.replace("#", "");
-        return hex.length === 3 ? hex.split("").map(x => x + x).join("") : hex;
+        return hex.length === 3 ? hex.split("").map(x => x + x).join("").toUpperCase() : hex.toUpperCase();
       }
       const match = colorStr.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
       if (match) {
-        const r = parseInt(match[1]).toString(16).padStart(2, "0");
-        const g = parseInt(match[2]).toString(16).padStart(2, "0");
-        const b = parseInt(match[3]).toString(16).padStart(2, "0");
-        return `${r}${g}${b}`;
+        const r = parseInt(match[1], 10).toString(16).padStart(2, "0");
+        const g = parseInt(match[2], 10).toString(16).padStart(2, "0");
+        const b = parseInt(match[3], 10).toString(16).padStart(2, "0");
+        return `${r}${g}${b}`.toUpperCase();
       }
       return undefined;
     }
 
     function extrairTextRuns(node, estiloAtual = {}) {
-      const { TextRun } = window.docx;
+      const { TextRun, ShadingType } = window.docx;
       let runs = [];
 
       if (node.nodeType === Node.TEXT_NODE) {
         const texto = node.textContent.replace(/\u200B/g, "");
-        if (texto) {
+        if (texto.length > 0) {
           runs.push(new TextRun({
             text: texto,
             font: "Calibri",
@@ -1373,7 +1373,9 @@
             italics: !!estiloAtual.italic,
             underline: estiloAtual.underline ? {} : undefined,
             color: estiloAtual.color || "000000",
-            shading: estiloAtual.highlight ? { fill: estiloAtual.highlight } : undefined
+            shading: estiloAtual.highlight
+              ? { type: ShadingType.CLEAR, color: "auto", fill: estiloAtual.highlight }
+              : undefined
           }));
         }
         return runs;
@@ -1397,16 +1399,21 @@
       if (tag === "U") novoEstilo.underline = true;
 
       if (node.style) {
-        if (node.style.fontWeight === "bold" || parseInt(node.style.fontWeight) >= 600) novoEstilo.bold = true;
+        if (node.style.fontWeight === "bold" || parseInt(node.style.fontWeight, 10) >= 600) novoEstilo.bold = true;
         if (node.style.fontStyle === "italic") novoEstilo.italic = true;
         if (node.style.textDecoration && node.style.textDecoration.includes("underline")) novoEstilo.underline = true;
-        if (node.style.color) novoEstilo.color = rgbToHex(node.style.color);
+        if (node.style.color) {
+          const hexColor = rgbToHex(node.style.color);
+          if (hexColor) novoEstilo.color = hexColor;
+        }
         if (node.style.backgroundColor && node.style.backgroundColor !== "transparent") {
-          novoEstilo.highlight = rgbToHex(node.style.backgroundColor);
+          const hexBg = rgbToHex(node.style.backgroundColor);
+          if (hexBg) novoEstilo.highlight = hexBg;
         }
       }
       if (tag === "FONT" && node.getAttribute("color")) {
-        novoEstilo.color = rgbToHex(node.getAttribute("color"));
+        const hexColor = rgbToHex(node.getAttribute("color"));
+        if (hexColor) novoEstilo.color = hexColor;
       }
 
       node.childNodes.forEach(child => {
@@ -1425,6 +1432,12 @@
       return AlignmentType.JUSTIFIED;
     }
 
+    function obterTextoSemMarcadores(node) {
+      const clone = node.cloneNode(true);
+      clone.querySelectorAll(".sub-num").forEach(el => el.remove());
+      return (clone.textContent || "").replace(/\u200B/g, "").replace(/\u00A0/g, " ").trim();
+    }
+
     function converterHtmlParaDocxBlocks(htmlString, numeroTopico) {
       const { Paragraph, TextRun, Table, TableRow, TableCell, WidthType, BorderStyle, ShadingType, AlignmentType } = window.docx;
       const wrapper = document.createElement("div");
@@ -1435,7 +1448,7 @@
 
       function processarNoBloco(node) {
         if (node.nodeType === Node.TEXT_NODE) {
-          const txt = node.textContent.replace(/\u200B/g, "").trim();
+          const txt = node.textContent.replace(/\u200B/g, "").replace(/\u00A0/g, " ").trim();
           if (txt) {
             blocos.push(new Paragraph({
               alignment: AlignmentType.JUSTIFIED,
@@ -1502,7 +1515,7 @@
           }
 
           const runs = extrairTextRuns(node);
-          const textoConteudo = runs.map(r => r.root ? r.root.find(x => x._attrs && x._attrs.text)?._attrs.text || "" : "").join("").trim();
+          const textoConteudo = obterTextoSemMarcadores(node);
           const isSubtopico = node.classList && node.classList.contains("subtopico-linha");
 
           if (!textoConteudo && !isSubtopico) return;
@@ -1529,7 +1542,7 @@
             blocos.push(new Paragraph({
               alignment: mapearAlinhamento(node),
               spacing: { after: 120, line: 276 },
-              children: runs
+              children: runs.length ? runs : [new TextRun({ text: textoConteudo, font: "Calibri", size: 22 })]
             }));
           }
         }
